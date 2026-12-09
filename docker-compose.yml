@@ -1,0 +1,56 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: telemetria-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-telemetria}
+      POSTGRES_USER: ${POSTGRES_USER:-telemetria}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-telemetria}
+      TZ: America/Sao_Paulo
+    ports:
+      - "${DB_HOST_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Executados em ordem alfabética apenas na PRIMEIRA inicialização (volume vazio)
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./sql/seed.sql:/docker-entrypoint-initdb.d/02_seed.sql:ro
+    healthcheck:
+      # -h 127.0.0.1 força TCP: o servidor temporário usado durante os scripts de
+      # init só escuta via socket, então o healthcheck só passa após schema + seed.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+      start_period: 1s
+
+  backend:
+    build: ./backend
+    container_name: telemetria-backend
+    restart: unless-stopped
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: ${POSTGRES_DB:-telemetria}
+      DB_USER: ${POSTGRES_USER:-telemetria}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-telemetria}
+      DB_POOL_MIN: ${DB_POOL_MIN:-1}
+      DB_POOL_MAX: ${DB_POOL_MAX:-10}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://localhost:3000}
+    ports:
+      - "${API_HOST_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    container_name: telemetria-frontend
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_HOST_PORT:-5173}:80"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
